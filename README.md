@@ -155,7 +155,9 @@ pip install -r requirements.txt
 python run_all.py          # generate data -> ETL -> SQL -> insights (≈ 30 s)
 ```
 
-Then open Power BI Desktop and follow [`powerbi/BUILD_GUIDE.md`](powerbi/BUILD_GUIDE.md).
+Then open `powerbi/Elbtal_Supply_Chain.pbix` and set the **DataFolder** parameter
+(Transform data → Edit parameters) to your local `data/clean/` path, then click Refresh.
+To rebuild the report from scratch, follow [`powerbi/BUILD_GUIDE.md`](powerbi/BUILD_GUIDE.md).
 
 ---
 
