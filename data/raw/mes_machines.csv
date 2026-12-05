@@ -1,0 +1,13 @@
+machine_id,machine_type,hall,ideal_cycle_sec,commissioned
+CNC-01,CNC Machining,Hall A,95,2014
+CNC-02,CNC Machining,Hall A,95,2015
+CNC-03,CNC Machining,Hall A,110,2016
+CNC-04,CNC Machining,Hall A,110,2016
+CNC-05,CNC Machining,Hall B,120,2018
+CNC-06,CNC Machining,Hall B,120,2018
+CNC-07,CNC Machining,Hall B,140,2012
+CNC-08,CNC Machining,Hall B,140,2019
+ASM-01,Assembly Line,Hall C,210,2017
+ASM-02,Assembly Line,Hall C,210,2020
+ASM-03,Assembly Line,Hall C,240,2021
+TST-01,Test Bench,Hall C,180,2019
