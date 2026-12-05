@@ -1,0 +1,478 @@
+// =====================================================================
+// DAX measures - Elbtal Supply Chain & Operations model
+//
+// Create a disconnected table "_Measures" (Home > Enter data, one empty
+// column, then hide the column) and put all measures there. Use the
+// display folders noted in each section header (Properties > Display folder).
+//
+// Table names used:  'Date', Product, Customer, Region, Supplier, Warehouse,
+// Machine, Sales, 'Purchase Orders', Inventory, Production, Downtime,
+// Targets, plus what-if tables 'Demand Growth', 'Price Change', 'Service Level'.
+// =====================================================================
+
+
+// =====================================================================
+// 01 Sales                                   Display folder: 01 Sales
+// =====================================================================
+
+Revenue = SUM ( Sales[net_revenue] )                                        // format: € #,0
+
+Gross Revenue = SUM ( Sales[gross_revenue] )
+
+COGS = SUM ( Sales[cogs] )
+
+Gross Profit = [Revenue] - [COGS]
+
+Gross Margin % = DIVIDE ( [Gross Profit], [Revenue] )                       // format: 0.0%
+
+Units Sold =
+CALCULATE ( SUM ( Sales[quantity] ), Sales[status] <> "Cancelled" )
+
+Orders =
+CALCULATE ( DISTINCTCOUNT ( Sales[order_id] ), Sales[status] <> "Cancelled" )
+
+Avg Order Value = DIVIDE ( [Revenue], [Orders] )
+
+Avg Discount % =
+DIVIDE ( [Gross Revenue] - [Revenue], [Gross Revenue] )
+
+Active Customers =
+CALCULATE ( DISTINCTCOUNT ( Sales[customer_id] ), Sales[status] <> "Cancelled" )
+
+Cancellation Rate % =
+DIVIDE (
+    CALCULATE ( COUNTROWS ( Sales ), Sales[status] = "Cancelled" ),
+    COUNTROWS ( Sales )
+)
+
+Return Rate % =
+DIVIDE (
+    CALCULATE ( COUNTROWS ( Sales ), Sales[status] = "Returned" ),
+    CALCULATE ( COUNTROWS ( Sales ), Sales[status] <> "Cancelled" )
+)
+
+Customer OTD % =                      // share of shipped lines delivered on/before requested date
+CALCULATE ( AVERAGE ( Sales[on_time_flag] ), NOT ISBLANK ( Sales[on_time_flag] ) )
+
+
+// =====================================================================
+// 02 Time intelligence                       Display folder: 02 Time Intelligence
+// ('Date' must be marked as date table on column 'Date'[date])
+// =====================================================================
+
+Revenue PY =
+CALCULATE ( [Revenue], SAMEPERIODLASTYEAR ( 'Date'[date] ) )
+
+Revenue YoY = [Revenue] - [Revenue PY]
+
+Revenue YoY % = DIVIDE ( [Revenue YoY], [Revenue PY] )
+
+Revenue YTD = TOTALYTD ( [Revenue], 'Date'[date] )
+
+Revenue PYTD =
+CALCULATE ( [Revenue YTD], SAMEPERIODLASTYEAR ( 'Date'[date] ) )
+
+Revenue YTD vs PYTD % = DIVIDE ( [Revenue YTD] - [Revenue PYTD], [Revenue PYTD] )
+
+Revenue Rolling 3M =
+CALCULATE (
+    [Revenue],
+    DATESINPERIOD ( 'Date'[date], MAX ( 'Date'[date] ), -3, MONTH )
+)
+
+Revenue Rolling 3M Avg = DIVIDE ( [Revenue Rolling 3M], 3 )
+
+Revenue Rolling 12M =
+CALCULATE (
+    [Revenue],
+    DATESINPERIOD ( 'Date'[date], MAX ( 'Date'[date] ), -12, MONTH )
+)
+
+Gross Margin % PY =
+CALCULATE ( [Gross Margin %], SAMEPERIODLASTYEAR ( 'Date'[date] ) )
+
+Gross Margin Δ pp =                    // change in percentage points vs PY
+( [Gross Margin %] - [Gross Margin % PY] ) * 100
+
+Revenue MTD = TOTALMTD ( [Revenue], 'Date'[date] )
+
+Revenue QTD = TOTALQTD ( [Revenue], 'Date'[date] )
+
+
+// =====================================================================
+// 03 Targets                                 Display folder: 03 Targets
+// (Targets -> Region and Targets[month_date_key] -> 'Date'[date_key])
+// =====================================================================
+
+Target = SUM ( Targets[target_revenue] )
+
+Target Attainment % = DIVIDE ( [Revenue], [Target] )
+
+Target Gap = [Revenue] - [Target]
+
+Target YTD = TOTALYTD ( [Target], 'Date'[date] )
+
+Target Attainment YTD % = DIVIDE ( [Revenue YTD], [Target YTD] )
+
+Target Status =                         // text for cards / tooltips
+VAR a = [Target Attainment %]
+RETURN
+    SWITCH ( TRUE (),
+        ISBLANK ( a ), BLANK (),
+        a >= 1, "On target",
+        a >= 0.95, "Slightly behind",
+        "Behind target"
+    )
+
+
+// =====================================================================
+// 04 Product / ABC                           Display folder: 04 Product ABC
+// =====================================================================
+
+// ---- Calculated COLUMNS on table Product (New column, not measure) ----
+// Product[Total Revenue] =
+//     CALCULATE ( SUM ( Sales[net_revenue] ) )
+//
+// Product[Cumulative Share] =
+//     VAR r = Product[Total Revenue]
+//     RETURN
+//         DIVIDE (
+//             SUMX ( FILTER ( Product, Product[Total Revenue] >= r ), Product[Total Revenue] ),
+//             SUM ( Product[Total Revenue] )
+//         )
+//
+// Product[ABC Class] =
+//     SWITCH ( TRUE (),
+//         Product[Cumulative Share] <= 0.80, "A",
+//         Product[Cumulative Share] <= 0.95, "B",
+//         "C"
+//     )
+// ----------------------------------------------------------------------
+
+// Dynamic Pareto: reacts to slicers (year, region, category ...)
+Cumulative Revenue % =
+VAR CurrentRevenue = [Revenue]
+VAR ProductsInScope =
+    ADDCOLUMNS ( ALLSELECTED ( Product[product_id] ), "@rev", [Revenue] )
+VAR Cumulative =
+    SUMX ( FILTER ( ProductsInScope, [@rev] >= CurrentRevenue ), [@rev] )
+RETURN
+    IF ( NOT ISBLANK ( CurrentRevenue ), DIVIDE ( Cumulative, SUMX ( ProductsInScope, [@rev] ) ) )
+
+ABC Class (dynamic) =
+VAR c = [Cumulative Revenue %]
+RETURN
+    IF ( NOT ISBLANK ( c ), SWITCH ( TRUE (), c <= 0.80, "A", c <= 0.95, "B", "C" ) )
+
+Product Rank by Revenue =
+IF (
+    HASONEVALUE ( Product[product_id] ),
+    RANKX ( ALLSELECTED ( Product[product_id] ), [Revenue], , DESC, DENSE )
+)
+
+Products Sold =
+CALCULATE ( DISTINCTCOUNT ( Sales[product_id] ), Sales[status] <> "Cancelled" )
+
+Share of Revenue % =
+DIVIDE ( [Revenue], CALCULATE ( [Revenue], ALLSELECTED ( Product ) ) )
+
+
+// =====================================================================
+// 05 Inventory  (semi-additive: never sum snapshots over time!)
+//                                            Display folder: 05 Inventory
+// =====================================================================
+
+Last Snapshot Key =
+CALCULATE ( MAX ( Inventory[snapshot_date_key] ) )
+
+Stock Value =                           // value at the last snapshot in the period
+VAR k = [Last Snapshot Key]
+RETURN
+    CALCULATE ( SUM ( Inventory[stock_value] ), Inventory[snapshot_date_key] = k )
+
+Stock Qty =
+VAR k = [Last Snapshot Key]
+RETURN
+    CALCULATE ( SUM ( Inventory[on_hand_qty] ), Inventory[snapshot_date_key] = k )
+
+Avg Stock Value =                       // average of month-end values in the period
+AVERAGEX (
+    VALUES ( Inventory[snapshot_date_key] ),
+    CALCULATE ( SUM ( Inventory[stock_value] ) )
+)
+
+Days in Period = COUNTROWS ( 'Date' )
+
+Inventory Turnover =                    // annualised, so it is comparable for any period length
+DIVIDE ( [COGS] * 365 / [Days in Period], [Avg Stock Value] )
+
+Days of Inventory = DIVIDE ( 365, [Inventory Turnover] )
+
+Stockout Rate % =                       // share of product-months with demand > stock
+AVERAGE ( Inventory[stockout_flag] )
+
+Dead Stock Value =                      // stock of products with no sale in the 6 months before the snapshot
+VAR SnapKey = [Last Snapshot Key]
+VAR SnapDate = DATE ( INT ( SnapKey / 10000 ), MOD ( INT ( SnapKey / 100 ), 100 ), MOD ( SnapKey, 100 ) )
+VAR Cutoff = EDATE ( SnapDate, -6 )
+VAR CutoffKey = YEAR ( Cutoff ) * 10000 + MONTH ( Cutoff ) * 100 + DAY ( Cutoff )
+RETURN
+    SUMX (
+        VALUES ( Product[product_id] ),
+        VAR LastSale =
+            CALCULATE (
+                MAX ( Sales[order_date_key] ),
+                Sales[status] <> "Cancelled",
+                REMOVEFILTERS ( 'Date' ),
+                Sales[order_date_key] <= SnapKey
+            )
+        VAR StockV =
+            CALCULATE ( SUM ( Inventory[stock_value] ), Inventory[snapshot_date_key] = SnapKey )
+        RETURN
+            IF ( StockV > 0 && ( ISBLANK ( LastSale ) || LastSale < CutoffKey ), StockV )
+    )
+
+Dead Stock % = DIVIDE ( [Dead Stock Value], [Stock Value] )
+
+Dead Stock Products =
+COUNTROWS ( FILTER ( VALUES ( Product[product_id] ), NOT ISBLANK ( [Dead Stock Value] ) ) )
+
+
+// =====================================================================
+// 06 Replenishment + What-if Service Level   Display folder: 06 Replenishment
+//
+// What-if parameter (Modeling > New parameter > Numeric range):
+//   Name 'Service Level', min 0.80, max 0.99, increment 0.01, default 0.95
+//   -> creates table 'Service Level' and measure [Service Level Value]
+// =====================================================================
+
+Z Score = NORM.S.INV ( [Service Level Value] )
+
+Avg Monthly Demand =
+AVERAGEX ( VALUES ( 'Date'[year_month] ), [Units Sold] + 0 )
+
+Monthly Demand StdDev =
+STDEVX.S ( VALUES ( 'Date'[year_month] ), [Units Sold] + 0 )
+
+Safety Stock (units) =                  // Z x sigma(monthly demand) x sqrt(lead time in months)
+SUMX (
+    VALUES ( Product[product_id] ),
+    [Z Score] * [Monthly Demand StdDev]
+        * SQRT ( DIVIDE ( CALCULATE ( MAX ( Product[lead_time_days] ) ), 30 ) )
+)
+
+Reorder Point (units) =
+SUMX (
+    VALUES ( Product[product_id] ),
+    [Avg Monthly Demand] * DIVIDE ( CALCULATE ( MAX ( Product[lead_time_days] ) ), 30 )
+        + [Safety Stock (units)]
+)
+
+Safety Stock Value =
+SUMX (
+    VALUES ( Product[product_id] ),
+    [Safety Stock (units)] * CALCULATE ( MAX ( Product[unit_cost] ) )
+)
+
+Products Below Reorder Point =
+COUNTROWS (
+    FILTER (
+        VALUES ( Product[product_id] ),
+        CALCULATE ( MAX ( Product[status] ) ) = "Active"
+            && [Stock Qty] < [Reorder Point (units)]
+    )
+)
+
+Reorder Flag =                          // use in a table visual with Product[product_id]
+IF ( [Stock Qty] < [Reorder Point (units)], "Reorder now", "OK" )
+
+
+// =====================================================================
+// 07 Supplier performance                    Display folder: 07 Supplier
+// =====================================================================
+
+POs Closed =
+CALCULATE ( COUNTROWS ( 'Purchase Orders' ), 'Purchase Orders'[is_open] = 0 )
+
+POs Open =
+CALCULATE ( COUNTROWS ( 'Purchase Orders' ), 'Purchase Orders'[is_open] = 1 )
+
+Spend = SUM ( 'Purchase Orders'[po_value] )
+
+OTD % =
+CALCULATE ( AVERAGE ( 'Purchase Orders'[on_time_flag] ), 'Purchase Orders'[is_open] = 0 )
+
+In Full % =
+CALCULATE ( AVERAGE ( 'Purchase Orders'[in_full_flag] ), 'Purchase Orders'[is_open] = 0 )
+
+OTIF % =
+CALCULATE ( AVERAGE ( 'Purchase Orders'[otif_flag] ), 'Purchase Orders'[is_open] = 0 )
+
+OTIF % PY =
+CALCULATE ( [OTIF %], SAMEPERIODLASTYEAR ( 'Date'[date] ) )
+
+OTIF Δ pp = ( [OTIF %] - [OTIF % PY] ) * 100
+
+Avg Days Late (late POs) =
+CALCULATE ( AVERAGE ( 'Purchase Orders'[days_late] ), 'Purchase Orders'[days_late] > 0 )
+
+Defect Rate % =
+DIVIDE ( SUM ( 'Purchase Orders'[qty_defective] ), SUM ( 'Purchase Orders'[qty_received] ) )
+
+Defect PPM = [Defect Rate %] * 1000000
+
+Supplier Risk Score =                   // 0 = no risk, 100 = maximum. 60% delivery, 40% quality
+VAR DeliveryRisk = 1 - [OTIF %]
+VAR QualityRisk = MIN ( DIVIDE ( [Defect Rate %], 0.05 ), 1 )   // 5% defects = maximum
+RETURN
+    IF ( [POs Closed] >= 10, ROUND ( ( 0.6 * DeliveryRisk + 0.4 * QualityRisk ) * 100, 0 ) )
+
+Supplier Rank (worst first) =
+IF (
+    HASONEVALUE ( Supplier[supplier_id] ),
+    RANKX ( ALLSELECTED ( Supplier[supplier_id] ), [Supplier Risk Score], , DESC, DENSE )
+)
+
+
+// =====================================================================
+// 08 Production / OEE                        Display folder: 08 Production
+// =====================================================================
+
+Planned Hours = SUM ( Production[planned_min] ) / 60
+
+Run Hours = SUM ( Production[run_min] ) / 60
+
+Availability % = DIVIDE ( SUM ( Production[run_min] ), SUM ( Production[planned_min] ) )
+
+Performance % = DIVIDE ( SUM ( Production[ideal_min_all] ), SUM ( Production[run_min] ) )
+
+Quality % = DIVIDE ( SUM ( Production[units_good] ), SUM ( Production[units_produced] ) )
+
+OEE % =                                 // = Availability x Performance x Quality
+DIVIDE ( SUM ( Production[ideal_min_good] ), SUM ( Production[planned_min] ) )
+
+OEE Target = 0.80
+
+OEE Gap pp = ( [OEE %] - [OEE Target] ) * 100
+
+Units Produced = SUM ( Production[units_produced] )
+
+Good Units = SUM ( Production[units_good] )
+
+Scrap Rate % = DIVIDE ( SUM ( Production[units_scrap] ), SUM ( Production[units_produced] ) )
+
+Downtime Hours = SUM ( Downtime[duration_min] ) / 60
+
+Unplanned Downtime Hours =
+CALCULATE ( [Downtime Hours], Downtime[reason_group] = "Unplanned" )
+
+Material Shortage Hours =
+CALCULATE ( [Downtime Hours], Downtime[reason] = "Material shortage" )
+
+Failures =
+CALCULATE (
+    COUNTROWS ( Downtime ),
+    Downtime[reason] IN { "Mechanical failure", "Electrical fault" }
+)
+
+MTBF (h) = DIVIDE ( [Run Hours], [Failures] )            // mean time between failures
+
+MTTR (h) =                                               // mean time to repair
+DIVIDE (
+    CALCULATE ( [Downtime Hours], Downtime[reason] IN { "Mechanical failure", "Electrical fault" } ),
+    [Failures]
+)
+
+Downtime Share % =
+DIVIDE ( [Downtime Hours], CALCULATE ( [Downtime Hours], ALLSELECTED ( Downtime[reason] ) ) )
+
+Lost Good Units vs Target =             // what the OEE gap costs in output
+VAR IdealUnitsPerMin =
+    DIVIDE ( [Good Units], SUM ( Production[ideal_min_good] ) )
+RETURN
+    MAX ( 0, ( [OEE Target] - [OEE %] ) * SUM ( Production[planned_min] ) * IdealUnitsPerMin )
+
+
+// =====================================================================
+// 09 Scenario planner (What-if)              Display folder: 09 Scenario
+//
+// What-if parameters (Modeling > New parameter > Numeric range):
+//   'Demand Growth'  -0.20 .. 0.30 step 0.01 default 0
+//   'Price Change'   -0.05 .. 0.10 step 0.005 default 0
+//   'Cost Inflation' -0.05 .. 0.15 step 0.005 default 0
+// =====================================================================
+
+Scenario Revenue =
+[Revenue] * ( 1 + [Demand Growth Value] ) * ( 1 + [Price Change Value] )
+
+Scenario COGS =
+[COGS] * ( 1 + [Demand Growth Value] ) * ( 1 + [Cost Inflation Value] )
+
+Scenario Gross Profit = [Scenario Revenue] - [Scenario COGS]
+
+Scenario Gross Margin % = DIVIDE ( [Scenario Gross Profit], [Scenario Revenue] )
+
+Scenario GP vs Actual = [Scenario Gross Profit] - [Gross Profit]
+
+Price Increase to Reach Margin =        // price change needed to reach the margin of the first year in scope
+VAR TargetMargin =
+    CALCULATE ( [Gross Margin %], FILTER ( ALL ( 'Date' ), 'Date'[year] = 2023 ) )
+VAR c = [COGS] * ( 1 + [Cost Inflation Value] )
+VAR r = [Revenue]
+RETURN
+    DIVIDE ( c, r * ( 1 - TargetMargin ) ) - 1
+
+
+// =====================================================================
+// 10 UX helpers: titles, colours, field parameter
+//                                            Display folder: 10 UX
+// =====================================================================
+
+Selected Period =
+VAR mn = MIN ( 'Date'[date] )
+VAR mx = MAX ( 'Date'[date] )
+RETURN FORMAT ( mn, "MMM yyyy" ) & " – " & FORMAT ( mx, "MMM yyyy" )
+
+Title Executive = "Executive overview | " & [Selected Period]
+
+Title Supplier =
+IF (
+    HASONEVALUE ( Supplier[supplier_name] ),
+    "Supplier scorecard: " & SELECTEDVALUE ( Supplier[supplier_name] ),
+    "Supplier scorecard: all suppliers"
+) & " | " & [Selected Period]
+
+Color OTIF =                            // conditional formatting > Field value
+VAR v = [OTIF %]
+RETURN SWITCH ( TRUE (), ISBLANK ( v ), BLANK (), v >= 0.85, "#0aac23", v >= 0.75, "#fbb315", "#dc3c3d" )
+
+Color OEE =
+VAR v = [OEE %]
+RETURN SWITCH ( TRUE (), ISBLANK ( v ), BLANK (), v >= 0.75, "#0aac23", v >= 0.68, "#fbb315", "#dc3c3d" )
+
+Color Target =
+VAR v = [Target Attainment %]
+RETURN SWITCH ( TRUE (), ISBLANK ( v ), BLANK (), v >= 1, "#0aac23", v >= 0.95, "#fbb315", "#dc3c3d" )
+
+Color YoY =
+IF ( [Revenue YoY %] >= 0, "#0aac23", "#dc3c3d" )
+
+Alert Text =                            // one-line "what needs attention" for the overview page
+VAR worstSupplier =
+    TOPN ( 1, FILTER ( ALL ( Supplier[supplier_name] ), [POs Closed] >= 10 ), [OTIF %], ASC )
+VAR worstMachine =
+    TOPN ( 1, ALL ( Machine[machine_id] ), [OEE %], ASC )
+RETURN
+    "Lowest supplier OTIF: " & CONCATENATEX ( worstSupplier, Supplier[supplier_name] )
+        & " (" & FORMAT ( CALCULATE ( [OTIF %], worstSupplier ), "0%" ) & ")"
+        & "  |  Lowest OEE: " & CONCATENATEX ( worstMachine, Machine[machine_id] )
+        & " (" & FORMAT ( CALCULATE ( [OEE %], worstMachine ), "0%" ) & ")"
+        & "  |  Dead stock: €" & FORMAT ( DIVIDE ( [Dead Stock Value], 1000000 ), "0.0" ) & "M"
+
+// Field parameter (Modeling > New parameter > Fields) named 'Metric':
+// Metric = {
+//     ( "Revenue",      NAMEOF ( [Revenue] ),      0 ),
+//     ( "Gross Profit", NAMEOF ( [Gross Profit] ), 1 ),
+//     ( "Units Sold",   NAMEOF ( [Units Sold] ),   2 ),
+//     ( "Orders",       NAMEOF ( [Orders] ),       3 )
+// }
