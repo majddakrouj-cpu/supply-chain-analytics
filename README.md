@@ -1,6 +1,6 @@
 # Supply Chain & Operations Analytics – Elbtal Antriebstechnik GmbH
 
-**End-to-end analytics project: Python ETL → SQL star schema → Power BI (DAX, Power Query, RLS, What-if)**
+**End-to-end analytics project: Python ETL → SQL star schema → Power BI (DAX, Power Query, What-if)**
 
 Elbtal Antriebstechnik is a (fictional) mid-sized manufacturer of gearboxes, motors, pumps and
 drive components in Dresden, selling to OEMs, distributors and maintenance companies across Europe.
